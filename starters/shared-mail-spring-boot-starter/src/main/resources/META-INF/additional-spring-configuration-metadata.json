@@ -1,0 +1,10 @@
+{
+  "properties": [
+    {
+      "name": "shared.mail.enabled",
+      "type": "java.lang.Boolean",
+      "description": "Whether to switch on the mail starter.",
+      "defaultValue": false
+    }
+  ]
+}
