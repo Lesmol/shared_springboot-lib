@@ -8,7 +8,7 @@ A collection of Spring Boot starters shared across my applications. Each starter
 * **Overridable**: An application can replace any bean by declaring its own.
 * **Single Version**: `shared-bom` keeps every starter on the same version.
 * **Templated Emails**: The mail starter renders HTML emails with Thymeleaf and sends them through Amazon SES.
-* **CI/CD Pipeline**: GitHub Actions workflows test against Spring Boot 4.1 and 4.2, and publish to GitHub Packages when a version tag is pushed.
+* **CI/CD Pipeline**: GitHub Actions workflows test against Spring Boot 4.1 and 4.2, and publish snapshots or tagged releases, with a changelog, to GitHub Packages on a manual trigger.
 
 ## 🛠️ Tech Stack
 
