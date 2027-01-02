@@ -33,7 +33,7 @@ public class MailAutoConfiguration {
     /** Creates the service that applications inject to send mail. */
     @Bean
     @ConditionalOnMissingBean
-    MailService emailService(MailProperties properties, SesV2Client sesV2Client, TemplateEngine templates) {
+    MailService sharedMailService(MailProperties properties, SesV2Client sesV2Client, TemplateEngine templates) {
         return MailService.builder()
                 .sesClient(sesV2Client)
                 .mailProperties(properties)
