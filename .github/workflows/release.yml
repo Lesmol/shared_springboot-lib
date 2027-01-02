@@ -17,9 +17,16 @@ jobs:
     env:
       TYPE: ${{ inputs.type }}
     steps:
+      - name: Only release from main
+        if: inputs.type == 'release' && github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Releases can only run from main, not $GITHUB_REF_NAME. Choose main, or publish a snapshot."
+          exit 1
+
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # the changelog needs the full history and tags
+          persist-credentials: false # later steps don't need the login
       - uses: actions/setup-java@v6
         with:
           distribution: corretto
@@ -31,16 +38,21 @@ jobs:
         run: |
           POM_VERSION=$(./mvnw -B -q -N org.apache.maven.plugins:maven-help-plugin:3.6.0:evaluate -Dexpression=project.version -DforceStdout)
           BASE=${POM_VERSION%-SNAPSHOT}
-          if [ "$TYPE" = release ]; then VERSION=$BASE; else VERSION=$BASE-SNAPSHOT; fi
+          # feature/New_Template becomes feature-new-template
+          BRANCH=$(echo "$GITHUB_REF_NAME" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-|-$//g')
+          if [ "$TYPE" = release ]; then
+            VERSION=$BASE
+          elif [ "$BRANCH" = main ]; then
+            VERSION=$BASE-SNAPSHOT
+          else
+            VERSION=$BASE-$BRANCH-SNAPSHOT
+          fi
           echo "Publishing $VERSION"
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 
-      - name: Check the release is allowed
+      - name: Check the version is not already released
         if: inputs.type == 'release'
         run: |
-          if [ "$GITHUB_REF" != refs/heads/main ]; then
-            echo "::error::Releases can only be published from main."; exit 1
-          fi
           if git rev-parse -q --verify "refs/tags/v$VERSION" > /dev/null; then
             echo "::error::v$VERSION is already released. Raise the version in the pom.xml files first."; exit 1
           fi
