@@ -1,5 +1,9 @@
 name: Bump version
-run-name: ⬆️ Bumping ${{ startsWith(inputs.type, 'patch') && 'patch' || startsWith(inputs.type, 'minor') && 'minor' || 'major' }} version on ${{ github.ref_name }}
+# Runs twice: the first run reads the version and starts the second, which can then show it in its title.
+run-name: >-
+  ${{ github.event_name == 'workflow_dispatch'
+  && format('▶️ Starting {0} bump on {1}', startsWith(inputs.type, 'patch') && 'patch' || startsWith(inputs.type, 'minor') && 'minor' || 'major', github.ref_name)
+  || format('⬆️ Bumping {0} to {1} on {2}', github.event.client_payload.current, github.event.client_payload.next, github.event.client_payload.branch) }}
 on:
   workflow_dispatch:
     inputs:
@@ -11,14 +15,64 @@ on:
           - minor - something new, existing apps keep working
           - major - a breaking change, apps must change something
         default: patch - bug fixes only, apps change nothing
-permissions:
-  contents: write
-concurrency: publish
+  # Sent by the start job below.
+  repository_dispatch:
+    types: [bump-version]
 jobs:
-  bump:
+  # 1. Works out the next version and starts the second run.
+  start:
+    if: github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
+    env:
+      TYPE: ${{ inputs.type }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v7
+
+      - name: Work out the next version
+        run: |
+          POM_VERSION=$(python3 -c "import xml.etree.ElementTree as x; print(x.parse('pom.xml').getroot().findtext('{*}version'))")
+          CURRENT=${POM_VERSION%-SNAPSHOT}
+          IFS=. read -r MAJOR MINOR PATCH <<< "$CURRENT"
+          case "$TYPE" in
+            patch*) PATCH=$((PATCH + 1)) ;;
+            minor*) MINOR=$((MINOR + 1)); PATCH=0 ;;
+            major*) MAJOR=$((MAJOR + 1)); MINOR=0; PATCH=0 ;;
+            *) echo "::error::Unknown type: $TYPE"; exit 1 ;;
+          esac
+          NEXT=$MAJOR.$MINOR.$PATCH
+          echo "$CURRENT -> $NEXT"
+          echo "CURRENT=$CURRENT" >> "$GITHUB_ENV"
+          echo "NEXT=$NEXT" >> "$GITHUB_ENV"
+
+      - name: Start the bump run
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/dispatches" -f event_type=bump-version \
+            -f "client_payload[current]=$CURRENT" \
+            -f "client_payload[next]=$NEXT" \
+            -f "client_payload[branch]=$GITHUB_REF_NAME" \
+            -f "client_payload[actor]=$GITHUB_ACTOR" \
+            -f "client_payload[actor_id]=$GITHUB_ACTOR_ID"
+
+  # 2. Does the work, in the run started above.
+  bump:
+    if: github.event_name == 'repository_dispatch'
+    concurrency: publish
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    env:
+      CURRENT: ${{ github.event.client_payload.current }}
+      NEXT: ${{ github.event.client_payload.next }}
+      BRANCH: ${{ github.event.client_payload.branch }}
+      ACTOR: ${{ github.event.client_payload.actor }}
+      ACTOR_ID: ${{ github.event.client_payload.actor_id }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.client_payload.branch }}
       - uses: actions/setup-java@v6
         with:
           distribution: corretto
@@ -26,28 +80,13 @@ jobs:
           cache: maven
 
       - name: Raise the version in every pom.xml
-        env:
-          TYPE: ${{ inputs.type }}
-        run: |
-          CURRENT=$(./mvnw -B -q -N org.apache.maven.plugins:maven-help-plugin:3.6.0:evaluate -Dexpression=project.version -DforceStdout)
-          IFS=. read -r MAJOR MINOR PATCH <<< "${CURRENT%-SNAPSHOT}"
-          case "$TYPE" in
-            patch*) PATCH=$((PATCH + 1)) ;;
-            minor*) MINOR=$((MINOR + 1)); PATCH=0 ;;
-            major*) MAJOR=$((MAJOR + 1)); MINOR=0; PATCH=0 ;;
-            *) echo "::error::Unknown type: $TYPE"; exit 1 ;;
-          esac
-          NEXT=$MAJOR.$MINOR.$PATCH-SNAPSHOT
-          echo "$CURRENT -> $NEXT"
-          ./mvnw -B versions:set -DnewVersion="$NEXT" -DgenerateBackupPoms=false
-          echo "NEXT=$NEXT" >> "$GITHUB_ENV"
-          echo "CURRENT=$CURRENT" >> "$GITHUB_ENV"
+        run: ./mvnw -B versions:set -DnewVersion="$NEXT-SNAPSHOT" -DgenerateBackupPoms=false
 
       - name: Commit and push
         run: |
           # Commit as the person who started the workflow.
-          git config user.name "$GITHUB_ACTOR"
-          git config user.email "$GITHUB_ACTOR_ID+$GITHUB_ACTOR@users.noreply.github.com"
-          git commit -am "Bump version to $NEXT"
+          git config user.name "$ACTOR"
+          git config user.email "$ACTOR_ID+$ACTOR@users.noreply.github.com"
+          git commit -am "Bump version to $NEXT-SNAPSHOT"
           git push
-          echo "### Bumped \`$CURRENT\` to \`$NEXT\` on \`$GITHUB_REF_NAME\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Bumped \`$CURRENT\` to \`$NEXT\` on \`$BRANCH\`" >> "$GITHUB_STEP_SUMMARY"

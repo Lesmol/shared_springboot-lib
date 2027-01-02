@@ -1,5 +1,9 @@
 name: Publish
-run-name: ${{ inputs.type == 'release' && '🚀 Publishing release' || format('📦 Publishing snapshot from {0}', github.ref_name) }}
+# Runs twice: the first run reads the version and starts the second, which can then show it in its title.
+run-name: >-
+  ${{ github.event_name == 'workflow_dispatch'
+  && format('▶️ Starting {0} from {1}', inputs.type, github.ref_name)
+  || format('{0} {1} from {2}', github.event.client_payload.type == 'release' && '🚀 Publishing release' || '📦 Publishing snapshot', github.event.client_payload.version, github.event.client_payload.branch) }}
 on:
   workflow_dispatch:
     inputs:
@@ -8,15 +12,19 @@ on:
         type: choice
         options: [snapshot, release]
         default: snapshot
-permissions:
-  contents: write
-  packages: write
-concurrency: publish
+  # Sent by the start job below.
+  repository_dispatch:
+    types: [publish]
 jobs:
-  publish:
+  # 1. Reads the version, checks it and starts the second run.
+  start:
+    if: github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     env:
       TYPE: ${{ inputs.type }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Only release from main
         if: inputs.type == 'release' && github.ref != 'refs/heads/main'
@@ -25,19 +33,10 @@ jobs:
           exit 1
 
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0 # the changelog needs the full history and tags
-          persist-credentials: false # later steps don't need the login
-      - uses: actions/setup-java@v6
-        with:
-          distribution: corretto
-          java-version: '25'
-          cache: maven
-          server-id: github
 
       - name: Work out the version from pom.xml
         run: |
-          POM_VERSION=$(./mvnw -B -q -N org.apache.maven.plugins:maven-help-plugin:3.6.0:evaluate -Dexpression=project.version -DforceStdout)
+          POM_VERSION=$(python3 -c "import xml.etree.ElementTree as x; print(x.parse('pom.xml').getroot().findtext('{*}version'))")
           BASE=${POM_VERSION%-SNAPSHOT}
           # feature/New_Template becomes feature-new-template
           BRANCH=$(echo "$GITHUB_REF_NAME" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-|-$//g')
@@ -54,9 +53,41 @@ jobs:
       - name: Check the version is not already released
         if: inputs.type == 'release'
         run: |
-          if git rev-parse -q --verify "refs/tags/v$VERSION" > /dev/null; then
+          if git ls-remote --exit-code origin "refs/tags/v$VERSION" > /dev/null; then
             echo "::error::v$VERSION is already released. Raise the version in the pom.xml files first."; exit 1
           fi
+
+      - name: Start the publish run
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/dispatches" -f event_type=publish \
+            -f "client_payload[type]=$TYPE" \
+            -f "client_payload[version]=$VERSION" \
+            -f "client_payload[branch]=$GITHUB_REF_NAME" \
+            -f "client_payload[sha]=$GITHUB_SHA"
+
+  # 2. Does the work, in the run started above.
+  publish:
+    if: github.event_name == 'repository_dispatch'
+    concurrency: publish
+    permissions:
+      contents: write
+      packages: write
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ github.event.client_payload.version }}
+      BRANCH: ${{ github.event.client_payload.branch }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.client_payload.sha }}
+          fetch-depth: 0 # the changelog needs the full history and tags
+          persist-credentials: false # later steps don't need the login
+      - uses: actions/setup-java@v6
+        with:
+          distribution: corretto
+          java-version: '25'
+          cache: maven
+          server-id: github
 
       - name: Publish to GitHub Packages
         env:
@@ -64,10 +95,10 @@ jobs:
         run: |
           ./mvnw -B versions:set -DnewVersion="$VERSION" -DgenerateBackupPoms=false
           ./mvnw -B deploy
-          echo "### Published \`$VERSION\` from \`$GITHUB_REF_NAME\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Published \`$VERSION\` from \`$BRANCH\`" >> "$GITHUB_STEP_SUMMARY"
 
       - name: List the changes since the last release
-        if: inputs.type == 'release'
+        if: github.event.client_payload.type == 'release'
         run: |
           PREVIOUS=$(git describe --tags --abbrev=0 --match 'v*' 2> /dev/null || true)
           {
@@ -83,7 +114,7 @@ jobs:
 
       # Falls back to the plain list above if the secret is missing or Claude fails.
       - name: Write the changelog with Claude
-        if: inputs.type == 'release'
+        if: github.event.client_payload.type == 'release'
         continue-on-error: true
         timeout-minutes: 5
         env:
@@ -100,7 +131,7 @@ jobs:
           fi
 
       - name: Tag and create the GitHub release
-        if: inputs.type == 'release'
+        if: github.event.client_payload.type == 'release'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release create "v$VERSION" --target "$GITHUB_SHA" --title "v$VERSION" --notes-file "$RUNNER_TEMP/changelog.md" >> "$GITHUB_STEP_SUMMARY"
+        run: gh release create "v$VERSION" --target "$(git rev-parse HEAD)" --title "v$VERSION" --notes-file "$RUNNER_TEMP/changelog.md" >> "$GITHUB_STEP_SUMMARY"
