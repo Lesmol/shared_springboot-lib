@@ -1,4 +1,5 @@
 name: Bump version
+run-name: ⬆️ Bumping ${{ startsWith(inputs.type, 'patch') && 'patch' || startsWith(inputs.type, 'minor') && 'minor' || 'major' }} version on ${{ github.ref_name }}
 on:
   workflow_dispatch:
     inputs:
