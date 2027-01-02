@@ -7,6 +7,7 @@ import java.util.List;
 /** The content of a market update, shown by the {@code market-report} template. */
 @Data
 @SuperBuilder
+@NoArgsConstructor
 @EqualsAndHashCode(callSuper = true)
 public class MarketUpdate extends BaseEmail {
     /** The stocks to list, in display order. */
