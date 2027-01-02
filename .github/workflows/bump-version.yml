@@ -10,7 +10,7 @@ on:
           - patch - bug fixes only, apps change nothing
           - minor - something new, existing apps keep working
           - major - a breaking change, apps must change something
-        default: minor - something new, existing apps keep working
+        default: patch - bug fixes only, apps change nothing
 permissions:
   contents: write
 concurrency: publish
