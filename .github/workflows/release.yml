@@ -64,6 +64,7 @@ jobs:
         run: |
           ./mvnw -B versions:set -DnewVersion="$VERSION" -DgenerateBackupPoms=false
           ./mvnw -B deploy
+          echo "### Published \`$VERSION\` from \`$GITHUB_REF_NAME\`" >> "$GITHUB_STEP_SUMMARY"
 
       - name: List the changes since the last release
         if: inputs.type == 'release'
@@ -102,4 +103,4 @@ jobs:
         if: inputs.type == 'release'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release create "v$VERSION" --target "$GITHUB_SHA" --title "v$VERSION" --notes-file "$RUNNER_TEMP/changelog.md"
+        run: gh release create "v$VERSION" --target "$GITHUB_SHA" --title "v$VERSION" --notes-file "$RUNNER_TEMP/changelog.md" >> "$GITHUB_STEP_SUMMARY"
